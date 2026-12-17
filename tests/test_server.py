@@ -16,6 +16,8 @@ from freefall.config import Config
 from freefall.mcp import build
 from freefall.providers.fake import FakeProvider
 from freefall.server import Hub
+from freefall.server.auth import hello
+from conftest import TEST_TOKEN
 from freefall.server.session import HEADER, Session
 from freefall.server.dispatch import stale
 from freefall.commands import parse_line
@@ -56,6 +58,7 @@ async def client(mode="dry-run"):
                 "session.create",
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
+                auth=hello(TEST_TOKEN),
             )
             await until(ws, "session.created", brain="freefall/0.2")
             await until(ws, "computer.label.updated", label="Listening")

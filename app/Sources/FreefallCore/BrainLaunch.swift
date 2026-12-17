@@ -114,6 +114,9 @@ public enum BrainLaunch {
         if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
             return "Port \(port) is taken by another program. Quit it, or change the brain URL in Settings."
         }
+        if t.contains("brain.token must be private") {
+            return "The brain's token file is readable by others. Run: chmod 600 ~/.freefall/brain.token"
+        }
         if t.contains("must be private") {
             return "The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall"
         }

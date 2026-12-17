@@ -19,6 +19,8 @@ public struct SessionConfig {
     /// stops everything).
     public var interruptOnUserInput: Bool? = nil
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background) }
+    /// Shared secret with the brain. nil = FREEFALL_BRAIN_TOKEN or ~/.freefall/brain.token.
+    public var brainToken: String?
     public init() {}
 }
 
@@ -57,6 +59,11 @@ public final class ClientSession {
     var latest: Mapping?
     private let simulation = Executor(mode: .dryRun)
     private var generation = UUID()
+    /// Set once the brain has proved it holds our token. Until then nothing
+    /// leaves this Mac (no frames, audio, text or state) and no command runs.
+    public private(set) var verified = false
+    private var token: String?
+    private var nonce: String?
 
     func backend(for command: WireCommand) -> Executor? {
         guard !stopped else { return nil }
@@ -128,17 +135,42 @@ public final class ClientSession {
     }
 
     func opened() {
+        let secret: String
+        do {
+            secret = try config.brainToken ?? BrainAuth.token()
+        } catch {
+            refuse("Cannot load the brain token: \(error)")
+            return
+        }
+        let hello = AuthHello(token: secret)
+        token = secret
+        nonce = hello.nonce
         let displays = Displays.all().map(Displays.info)
-        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
+        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend,
+                                   targetApp: config.targetApp, auth: hello)
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
-        events.log("connected to brain, mode \(config.mode.rawValue)")
+        events.log("connected to brain, checking its identity")
+    }
+
+    /// The brain proved itself: start streaming.
+    func authenticated(_ c: SessionCreated) {
+        verified = true
+        sessionID = c.session
+        events.log("brain verified, mode \(config.mode.rawValue)")
         if config.captureEnabled { startCapture() }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+        events.connected(c)
+    }
+
+    func refuse(_ why: String) {
+        events.log(why)
+        events.disconnected(why)
+        close()
     }
 
     func startCapture() {
@@ -163,7 +195,7 @@ public final class ClientSession {
     // MARK: - Outgoing
 
     func send<T: Encodable>(_ type: String, _ payload: T) {
-        guard let data = try? JSONValue.from(payload) else { return }
+        guard verified, let data = try? JSONValue.from(payload) else { return }
         connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
     }
 
@@ -178,15 +210,19 @@ public final class ClientSession {
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
+        guard verified else { return }
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
-    public func endAudio() { connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
+    public func endAudio() {
+        guard verified else { return }
+        connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:]))
+    }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     func sendFrame(_ f: CapturedFrame) {
-        guard connection.isOpen else { return }
+        guard verified, connection.isOpen else { return }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
@@ -199,7 +235,7 @@ public final class ClientSession {
     func publishState() {
         let front = Apps.frontmost
         let p = Displays.pointer
-        guard !busy else { return }
+        guard verified, !busy else { return }
         let s = ClientState(held: executor.held.names, frontmostApp: front?.localizedName, pointerX: p.x.rounded(), pointerY: p.y.rounded())
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
@@ -217,12 +253,23 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        // Nothing from an unverified brain is acted on: no commands, no
+        // confirmations, no overlay text. Only its proof is read.
+        guard verified || env.type == EventType.sessionCreated else {
+            events.log("ignored \(env.type) before the brain proved itself")
+            return
+        }
         switch env.type {
         case EventType.sessionCreated:
-            if let c = try? env.payload(SessionCreated.self) {
-                sessionID = c.session
-                events.connected(c)
+            guard !verified else { return }
+            guard let c = try? env.payload(SessionCreated.self), let token, let nonce,
+                  BrainAuth.brainProofMatches(c.auth_proof, token: token, nonce: nonce)
+            else {
+                refuse("The brain at \(config.brainURL.absoluteString) could not prove it is yours. "
+                       + "Another program may be using that port, or its token differs from ~/.freefall/brain.token.")
+                return
             }
+            authenticated(c)
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" { halt(nack: nil) }

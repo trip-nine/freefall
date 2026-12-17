@@ -145,6 +145,8 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
+The app and the brain prove to each other that they share a token before any screen image, audio or command passes between them. On one Mac this is automatic: both read `~/.freefall/brain.token`, made private on first use. For a brain on another machine, set the same `FREEFALL_BRAIN_TOKEN` (32+ characters, for example `openssl rand -hex 32`) for the brain and the app. A program that holds the port without the token is refused, and the popover says so.
+
 Hold ⌃Space to talk, or type in the popover.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
@@ -294,6 +296,8 @@ Freefall can see your screen and, in live mode, use your mouse and keyboard. It 
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it.
 - **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode.
 - **No telemetry.** Timing logs stay on your machine under `runs/`. Screenshots go only to the model providers you choose; use a local model if that is not acceptable.
+- **Only your brain gets your screen.** The app sends nothing and runs no command until the brain proves it holds your token (`~/.freefall/brain.token`), so another program or another user on this Mac cannot pose as the brain by taking its port first.
+- **Config comes from you.** Settings are read from `~/.config/freefall/config.toml` or a file you pass with `--config`, never from a `freefall.toml` in the current folder, where a downloaded project could redirect your API keys.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
