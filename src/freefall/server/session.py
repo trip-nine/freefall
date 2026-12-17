@@ -94,7 +94,7 @@ class Session:
         if mode == "drive" and not self.consent:
             raise ValueError("drive requires explicit app consent")
 
-    async def create(self, data):
+    async def create(self, data, auth_proof=None):
         modes = data.get("modes", [])
         displays = data.get("displays", [])
         if not isinstance(modes, list) or not isinstance(displays, list):
@@ -107,13 +107,15 @@ class Session:
         self.validate_mode(self.mode)
         if data.get("displays"):
             self.display = data["displays"][0]["id"]
-        await self.emit(
-            "session.created",
+        created = dict(
             session=self.id,
             brain="freefall/0.2",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
         )
+        if auth_proof is not None:
+            created["auth_proof"] = auth_proof
+        await self.emit("session.created", **created)
         await self.emit("computer.label.updated", label=self.status)
 
     def media(self, msg):

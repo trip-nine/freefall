@@ -2,30 +2,25 @@
 
 import asyncio
 import json
-import os
 import struct
-from pathlib import Path
 
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed
 
+from .auth import Verifier, brain_token, private_dir
 from .dispatch import DryRunOnly
 from .session import Session
 
 
 def socket_path(port):
-    directory = Path.home() / ".freefall"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.stat()
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("~/.freefall must be private (0700)")
-    return directory / f"control-{port}.sock"
+    return private_dir() / f"control-{port}.sock"
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, token=None):
         self.cfg = cfg
         self.sessions = set()
+        self.verifier = Verifier(token or brain_token())
 
     async def websocket(self, ws):
         if ws.request.path != "/v1/session":
@@ -41,7 +36,12 @@ class Hub:
                 raise ValueError
             if first["type"] != "session.create":
                 raise ValueError
-            await s.create(first["data"])
+            try:
+                proof = self.verifier.verify(first["data"].get("auth"))
+            except ValueError:
+                await ws.close(1008, "authentication failed")
+                return
+            await s.create(first["data"], auth_proof=proof)
             self.sessions.add(s)
             async for msg in ws:
                 try:
@@ -93,7 +93,7 @@ class Hub:
 
 
 async def serve(host, port, cfg):
-    hub = Hub(cfg)
+    hub = Hub(cfg)  # loads or creates the brain token before listening
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None]):
         async with await asyncio.start_unix_server(hub.control, socket_path(port)):
             await asyncio.Future()

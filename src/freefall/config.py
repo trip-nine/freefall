@@ -1,7 +1,13 @@
 """Typed configuration from TOML + environment + CLI overrides.
 
-Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
-./freefall.toml, environment (FREEFALL_*), CLI flags.
+Lookup order (later wins): defaults, ~/.config/freefall/config.toml (or the
+file given with --config), environment (FREEFALL_*), CLI flags.
+
+A freefall.toml in the current folder is NOT read. A config file can point a
+vendor's base URL at any host and name any environment variable as that
+vendor's key, so a file planted in a cloned repo or download folder could
+send your keys, or any other secret in your environment, to its author.
+Pass it with --config if you wrote it yourself.
 
 API keys are never stored in config. Config only names the environment
 variable that holds each key, so `secret-run exec --use NAME` style injection
@@ -11,6 +17,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -39,8 +46,8 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 
 CONFIG_PATHS = [
     Path.home() / ".config" / "freefall" / "config.toml",
-    Path("freefall.toml"),
 ]
+IGNORED_LOCAL_CONFIG = Path("freefall.toml")
 
 
 @dataclass
@@ -140,6 +147,12 @@ def _coerce(current: Any, raw: str) -> Any:
 def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
     cfg = Config()
     paths = [Path(path)] if path else CONFIG_PATHS
+    if not path and IGNORED_LOCAL_CONFIG.is_file():
+        warnings.warn(
+            "Ignoring ./freefall.toml: config is no longer read from the current folder. "
+            "If you wrote it, pass it with --config.",
+            stacklevel=2,
+        )
     for p in paths:
         if p.is_file():
             with p.open("rb") as fh:

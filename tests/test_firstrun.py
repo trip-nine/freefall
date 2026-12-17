@@ -18,6 +18,8 @@ from freefall.config import Config
 from freefall.providers import get_provider
 from freefall.providers.fake import DEMO_SCRIPT
 from freefall.server import Hub
+from freefall.server.auth import hello
+from conftest import TEST_TOKEN
 from freefall.server.dispatch import DryRunOnly, WireSink
 from freefall.server.session import HEADER, Session
 
@@ -107,7 +109,7 @@ def test_demo_runs_end_to_end_in_dry_run():
                 unix_serve(hub.websocket, tmp + "/ws"),
                 unix_connect(tmp + "/ws", uri="ws://localhost/v1/session") as ws,
             ):
-                await _send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                await _send(ws, "session.create", mode="dry-run", modes=["dry-run"], auth=hello(TEST_TOKEN))
                 await ws.send(_frame())
                 await _send(ws, "input.text.append", text="show me a dry run")
                 lines, said = [], []
@@ -143,7 +145,7 @@ async def _session(cfg, mode):
             unix_connect(tmp + "/ws", uri="ws://localhost/v1/session") as ws,
         ):
             await _send(ws, "session.create", mode=mode, modes=["dry-run", "background", "drive"],
-                        drive_consent=True)
+                        drive_consent=True, auth=hello(TEST_TOKEN))
             await ws.send(_frame())
             async with asyncio.timeout(5):
                 while not hub.sessions:

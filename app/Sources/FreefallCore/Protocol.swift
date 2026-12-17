@@ -86,6 +86,16 @@ public enum InputMode: String, Codable, CaseIterable, Sendable {
     case drive
 }
 
+/// The client's half of the handshake (BrainAuth): a fresh nonce and its proof.
+public struct AuthHello: Codable, Equatable, Sendable {
+    public var nonce: String
+    public var proof: String
+    public init(token: String, nonce: String = BrainAuth.newNonce()) {
+        self.nonce = nonce
+        self.proof = BrainAuth.clientProof(token: token, nonce: nonce)
+    }
+}
+
 public struct SessionCreate: Codable, Equatable, Sendable {
     public var client: String
     public var displays: [DisplayInfo]
@@ -93,14 +103,17 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     public var mode: String
     public var input_backend: String
     public var target_app: String?
+    public var auth: AuthHello?
 
-    public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil) {
+    public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String,
+                targetApp: String? = nil, auth: AuthHello? = nil) {
         self.client = client
         self.displays = displays
         self.modes = mode == .dryRun ? ["dry-run"] : ["dry-run", mode.rawValue]
         self.mode = mode.rawValue
         self.input_backend = inputBackend
         self.target_app = targetApp
+        self.auth = auth
     }
 }
 
@@ -194,6 +207,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var brain: String?
     public var provider: String?
     public var decider: String?
+    /// HMAC(token, "brain" + nonce): proves the brain holds our token.
+    public var auth_proof: String?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {
