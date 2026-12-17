@@ -93,8 +93,18 @@ public final class ClientSession {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onClose = { [weak self] why in
-            self?.events.disconnected(why)
-            self?.close()
+            guard let self else { return }
+            // Closed mid-handshake: almost always a token mismatch (the brain
+            // closes with "authentication failed"), so say that in plain words.
+            if !self.verified && self.nonce != nil {
+                self.events.disconnected(
+                    "The brain at \(self.config.brainURL.absoluteString) did not accept this app's token. "
+                    + "If you run the brain yourself, give both the same token "
+                    + "(~/.freefall/brain.token or FREEFALL_BRAIN_TOKEN).")
+            } else {
+                self.events.disconnected(why)
+            }
+            self.close()
         }
         // Connect only after the takeover tap is installed in drive mode.
         let t = UserInputTap(clock: clock)
